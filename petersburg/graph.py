@@ -86,6 +86,93 @@ def _option_distribution_stats(outcomes, alpha):
     }
 
 
+def _verdict_order(keys):
+    """
+    Option keys in node-id order, for deterministic verdict tiebreaks.
+
+    Plain node ids sort before ``(node_id, occurrence)`` parallel-option keys at the
+    same id. Ids are assumed mutually comparable, as they are wherever node ids are
+    sorted elsewhere in the library.
+
+    :param keys: Option keys, node ids or ``(node_id, occurrence)`` pairs
+    :return: The keys, sorted smallest node id first
+    """
+
+    def sort_key(key):
+        return (key[0], key[1]) if isinstance(key, tuple) else (key, 0)
+
+    return sorted(keys, key=sort_key)
+
+
+def _exact_option_stats(masses, alpha_level):
+    """
+    One option's payload over its exact outcome distribution, in the
+    :meth:`get_options(distribution=True)` schema.
+
+    Every statistic is the population (probability-weighted) analog of the simulated
+    one: ``mean``/``std`` over the true distribution, ``percentiles`` by interpolation
+    on the CDF, ``p_loss`` the total mass below zero, ``var_alpha`` the interpolated
+    alpha-quantile and ``cvar_alpha`` the mean of the mass at or below it. ``count``
+    is the number of distinct supported outcomes (a simulated payload's count is the
+    number of draws).
+
+    :param masses: Net payoff to probability, keys ascending (as
+        :meth:`option_distributions` returns)
+    :param alpha_level: Validated quantile level in [0, 1]
+    :return: dict of distribution statistics in the get_options schema
+    """
+
+    outcomes = np.asarray(list(masses), dtype=float)
+    probabilities = np.asarray(list(masses.values()), dtype=float)
+    cumulative = np.cumsum(probabilities)
+    mean = float(np.dot(probabilities, outcomes))
+    boundary = outcomes[np.searchsorted(cumulative, alpha_level, side="right") - 1]
+    tail = outcomes <= boundary
+    return {
+        "mean": mean,
+        "max": float(outcomes[-1]),
+        "min": float(outcomes[0]),
+        "count": len(outcomes),
+        "std": float(math.sqrt(max(float(np.dot(probabilities, (outcomes - mean) ** 2)), 0.0))),
+        "percentiles": {
+            "p5": float(np.interp(0.05, cumulative, outcomes)),
+            "p25": float(np.interp(0.25, cumulative, outcomes)),
+            "p50": float(np.interp(0.50, cumulative, outcomes)),
+            "p75": float(np.interp(0.75, cumulative, outcomes)),
+            "p95": float(np.interp(0.95, cumulative, outcomes)),
+        },
+        "p_loss": float(probabilities[outcomes < 0].sum()),
+        "var_alpha": float(np.interp(alpha_level, cumulative, outcomes)),
+        "cvar_alpha": float(
+            np.dot(probabilities[tail], outcomes[tail]) / probabilities[tail].sum()
+        ),
+    }
+
+
+def _payoff_display(spec):
+    """
+    Human description of a node's payoff model, from its :meth:`_payoff_spec` dict.
+
+    Distributional payoffs show their parameters, never a bare mean: a Gaussian node
+    reads ``gaussian(mean=1, std=2)``, so the table cannot present an uncertain payoff
+    as a certain one.
+
+    :param spec: Payoff half of a from_dict spec, as :meth:`_payoff_spec` builds
+    :return: Short description string of the payoff model
+    """
+
+    kind = spec["type"]
+    if kind == "fixed":
+        return f"fixed({spec['payoff']:g})"
+    if kind == "uniform":
+        return f"uniform({spec['min_payoff']:g}..{spec['max_payoff']:g})"
+    if kind == "gaussian":
+        return f"gaussian(mean={spec['mean']:g}, std={spec['std']:g})"
+    if kind == "lognormal":
+        return f"lognormal(mu={spec['mu']:g}, sigma={spec['sigma']:g})"
+    return f"powerlaw(scale={spec['scale']:g}, alpha={spec['alpha']:g})"
+
+
 @contextmanager
 def _perturbed_edge_weight(edge, edge_index, weight):
     """Temporarily install a transition weight, restoring the original on exit."""
@@ -1335,6 +1422,273 @@ class Graph:
                         stats["samples"] = np.asarray(out, dtype=float)
                 choice.update({key: stats})
         return choice
+
+    def _verdicts(self, payloads):
+        """
+        Pick the best option by expected value and the safest by ``var_alpha``.
+
+        Keys are visited in node-id order (``(node_id, occurrence)`` keys sort after
+        their plain node id), and a later key only replaces an earlier one on a strict
+        improvement, so exact ties resolve to the smallest node id deterministically.
+
+        :param payloads: Option key to payload dict, each carrying ``mean`` and ``var_alpha``
+        :return: dict with ``max_ev`` and ``min_var`` keys, or ``None`` values when empty
+        """
+
+        max_ev = min_var = None
+        for key in _verdict_order(list(payloads)):
+            if max_ev is None or payloads[key]["mean"] > payloads[max_ev]["mean"]:
+                max_ev = key
+            if min_var is None or payloads[key]["var_alpha"] < payloads[min_var]["var_alpha"]:
+                min_var = key
+        return {"max_ev": max_ev, "min_var": min_var}
+
+    def _simulated_compare_payloads(self, iters, alpha_level, random_state):
+        """
+        One :meth:`get_options(distribution=True)` run under a compare-controlled seed.
+
+        The graph's nodes are re-pointed at a single generator seeded from
+        ``random_state`` (or derived from the graph's own generator, or entropy), so
+        repeated calls with the same seed produce identical payloads without consuming
+        or disturbing the graph's simulation stream.
+
+        :param iters: Simulations per option (at least 2, validated by the caller)
+        :param alpha_level: Validated quantile level in [0, 1]
+        :param random_state: Caller's seed, or None to derive one
+        :return: dict of option key to payload, the full :meth:`get_options` result
+        """
+
+        seed = int(random_state) if random_state is not None else self._analysis_seed()
+        with _common_random_numbers(self.node_list(), seed):
+            return self.get_options(iters=iters, distribution=True, alpha=alpha_level)
+
+    def _compare_payoff_models(self, keys):
+        """
+        Type-aware payoff description per option key, via :meth:`_payoff_spec`.
+
+        A Gaussian payoff node renders as ``gaussian(mean=..., std=...)``, never as its
+        bare mean; the display exists so the table cannot make a distributional payoff
+        look like a certain one.
+
+        :param keys: Option keys, positionally aligned with the start node's outcomes
+        :return: dict mapping option key to its payoff description string
+        """
+
+        models = {}
+        for key, (edge, _) in zip(keys, self.start_node.outcomes):
+            models[key] = _payoff_display(self._payoff_spec(edge.to_node))
+        return models
+
+    def compare(
+        self,
+        option_node_ids=None,
+        alpha=0.05,
+        iters=10000,
+        random_state=None,
+        format="dict",
+    ):
+        """
+        Decision report comparing the start node's options on value and risk.
+
+        Each option's payload reuses the :meth:`get_options(distribution=True)` schema
+        verbatim — ``mean``, ``max``, ``min``, ``count``, ``std``, ``percentiles``
+        (``p5``/``p25``/``p50``/``p75``/``p95``), ``p_loss``, ``var_alpha`` and
+        ``cvar_alpha`` — so nothing about an option's statistics is redefined here.
+
+        Where the graph is exact-eligible (fixed payoff nodes, numeric weights, finite
+        support within the 10,000-outcome cap) the payloads are computed from
+        :meth:`option_distributions` as population statistics over the true outcome
+        distribution, and ``count`` is the number of distinct supported outcomes. The
+        report's ``mode`` is then ``"exact"`` and no random draws occur (``iters`` and
+        ``random_state`` are unused). Otherwise the report falls back to
+        :meth:`get_options` simulation over a compare-controlled random stream
+        (``mode`` is ``"simulated"``, ``count`` is ``iters``), keeping the two paths'
+        payloads schema-identical. One semantic difference survives: on the exact path
+        ``var_alpha`` is the interpolated alpha-quantile of the true distribution (the
+        population analog of :meth:`get_options`), not the discrete quantile of
+        :meth:`option_statistics`.
+
+        ``verdicts`` names the winning option key per criterion: ``max_ev`` (highest
+        mean) and ``min_var`` (lowest ``var_alpha``). Ties resolve to the smallest node
+        id, with ``(node_id, occurrence)`` parallel-option keys sorting after their
+        plain id. An empty report (terminal start node) has ``None`` verdicts.
+
+        With ``format="text"`` a comparison table is printed and ``None`` is returned;
+        the dict format never prints. The table describes each option's payoff model
+        through the same spec :meth:`_payoff_spec` builds for serialization, so a
+        Gaussian payoff node shows its mean and std rather than a bare mean.
+
+        Example::
+
+            >>> from petersburg import Graph
+            >>> g = Graph().from_dict({
+            ...     1: {"payoff": 5, "after": []},
+            ...     2: {"payoff": 10, "after": [{"node_id": 1, "cost": 2}]},
+            ...     3: {"payoff": -4, "after": [{"node_id": 1, "cost": 3}]},
+            ... })
+            >>> report = g.compare()
+            >>> report["mode"]
+            'exact'
+            >>> report["verdicts"]["max_ev"]
+            2
+            >>> report["options"][2]["mean"]
+            13.0
+
+        :param option_node_ids: Restrict the report to these option keys (node ids, or
+            ``(node_id, occurrence)`` for parallel options); None means every option.
+            Order of the requested ids is preserved in ``options``.
+        :param alpha: Quantile level in [0, 1] for ``var_alpha``/``cvar_alpha``
+        :param iters: Simulations per option on the simulated path (at least 2);
+            ignored on the exact path
+        :param random_state: Seed for the simulated path's shared random stream; None
+            derives one from the graph's own generator (or entropy), which is ignored
+            on the exact path
+        :param format: ``"dict"`` to return the report, ``"text"`` to print a table
+            and return None
+        :return: dict with ``mode``, ``options`` (option key to payload) and
+            ``verdicts`` (``max_ev``/``min_var``), or None for ``format="text"``
+        :raises ValidationError: If the graph is unbuilt; format, alpha, iters or
+            random_state is invalid; an id in ``option_node_ids`` is not an option key
+            of this graph; or the simulated path fails as :meth:`get_options` does
+        """
+
+        if format not in ("dict", "text"):
+            raise ValidationError(f"format must be 'dict' or 'text', got {format!r}")
+        if (
+            isinstance(alpha, bool)
+            or not isinstance(alpha, numbers.Real)
+            or not math.isfinite(alpha)
+            or not 0 <= float(alpha) <= 1
+        ):
+            raise ValidationError(f"alpha must be a finite real number in [0, 1], got {alpha!r}")
+        alpha_level = float(alpha)
+        validate_sample_count("iters", iters)
+        if iters < 2:
+            raise ValidationError(
+                f"distribution statistics require at least 2 iterations, got {iters!r}"
+            )
+        if random_state is not None and (
+            isinstance(random_state, bool) or not isinstance(random_state, numbers.Integral)
+        ):
+            raise ValidationError(
+                f"random_state must be None or an integer seed, got {random_state!r}"
+            )
+        if self.start_node is None:
+            raise ValidationError(
+                "compare requires a built graph; call from_dict() or from_adj_matrix() first"
+            )
+
+        keys = self._option_keys()
+        if option_node_ids is None:
+            selected = list(keys)
+        else:
+            requested = list(option_node_ids)
+            unknown = [key for key in requested if key not in keys]
+            if unknown:
+                raise ValidationError(
+                    f"Unknown option node id(s) {unknown!r}; this graph's options are {keys!r}"
+                )
+            selected = requested
+
+        try:
+            distributions = self.option_distributions()
+            mode = "exact"
+            payloads = {
+                key: _exact_option_stats(distributions[key], alpha_level) for key in selected
+            }
+        except ValidationError:
+            mode = "simulated"
+            payloads = self._simulated_compare_payloads(iters, alpha_level, random_state)
+            payloads = {key: payloads[key] for key in selected}
+
+        report = {"mode": mode, "options": payloads, "verdicts": self._verdicts(payloads)}
+        if format == "text":
+            self._print_compare_report(report, self._compare_payoff_models(keys), alpha_level)
+            return None
+        return report
+
+    def _print_compare_report(self, report, payoff_models, alpha_level):
+        """
+        Print the zero-dependency comparison table for ``format="text"``.
+
+        Follows the :meth:`print_sensitivity_report` layout precedent: a banner, the
+        per-option table, then the verdicts. Columns size themselves to the values so
+        no option id or payoff description is truncated.
+
+        :param report: The dict report from :meth:`compare`
+        :param payoff_models: Option key to payoff description, from
+            :meth:`_compare_payoff_models`
+        :param alpha_level: Validated quantile level, shown beside the VaR columns
+        """
+
+        print("=" * 80)
+        print(f"OPTION COMPARISON ({report['mode']} statistics)")
+        print("=" * 80)
+        print()
+        print(f"Alpha: {alpha_level:g}")
+        print()
+
+        headers = (
+            "Option",
+            "Payoff model",
+            "Mean",
+            "Std",
+            "p5",
+            "p50",
+            "p95",
+            "P(loss)",
+            f"VaR({alpha_level:g})",
+            f"CVaR({alpha_level:g})",
+        )
+        rows = []
+        for key, stats in report["options"].items():
+            percentiles = stats["percentiles"]
+            rows.append(
+                (
+                    str(key),
+                    payoff_models.get(key, "-"),
+                    f"{stats['mean']:.2f}",
+                    f"{stats['std']:.2f}",
+                    f"{percentiles['p5']:.2f}",
+                    f"{percentiles['p50']:.2f}",
+                    f"{percentiles['p95']:.2f}",
+                    f"{stats['p_loss']:.3f}",
+                    f"{stats['var_alpha']:.2f}",
+                    f"{stats['cvar_alpha']:.2f}",
+                )
+            )
+        widths = [
+            max([len(headers[column])] + [len(row[column]) for row in rows])
+            for column in range(len(headers))
+        ]
+
+        def _emit(cells):
+            print("  ".join(cell.ljust(width) for cell, width in zip(cells, widths)).rstrip())
+
+        if not rows:
+            print("No options: the start node has no outgoing edges.")
+            print()
+        else:
+            _emit(headers)
+            _emit(tuple("-" * width for width in widths))
+            for row in rows:
+                _emit(row)
+            print()
+
+        print("Verdicts:")
+        if report["verdicts"]["max_ev"] is None:
+            print("  No options to compare.")
+        else:
+            best = report["verdicts"]["max_ev"]
+            safest = report["verdicts"]["min_var"]
+            print(
+                f"  Max expected value: option {best!r} (mean {report['options'][best]['mean']:.2f})"
+            )
+            print(
+                f"  Min risk at alpha {alpha_level:g}: option {safest!r} "
+                f"(VaR {report['options'][safest]['var_alpha']:.2f})"
+            )
+        print()
 
     def to_tree(self):
         """
