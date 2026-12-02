@@ -181,6 +181,22 @@ whole boundary atom.
     g.option_statistics(alpha=0.5)[3]
     # {'mean': -2.0, 'std': 0.0, 'p_loss': 1.0, 'var_alpha': -2.0, 'cvar_alpha': -2.0}
 
+:meth:`~petersburg.graph.Graph.compare` is the one-call decision report over the start node's
+options. Each option's payload reuses the ``get_options(distribution=True)`` schema verbatim;
+where the graph is exact-eligible the statistics are computed from the true outcome
+distribution (``mode`` is ``"exact"``, no random draws), otherwise the report falls back to
+seeded simulation (``mode`` is ``"simulated"``). ``verdicts`` names the best option per
+criterion — ``max_ev`` by mean, ``min_var`` by ``var_alpha`` — with ties broken by smallest
+node id. ``format="text"`` prints a comparison table (payoff models included, so a Gaussian
+payoff node never renders as its bare mean) and returns ``None``.
+
+.. code-block:: python
+
+    report = g.compare()
+    report["mode"]       # 'exact'
+    report["verdicts"]   # {'max_ev': 2, 'min_var': 3}
+    report["options"][2]["mean"]  # 13.0
+
 Decision nodes
 --------------
 
