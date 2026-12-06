@@ -1511,7 +1511,9 @@ class Graph:
         for key in _verdict_order(list(payloads)):
             if max_ev is None or payloads[key]["mean"] > payloads[max_ev]["mean"]:
                 max_ev = key
-            if min_var is None or payloads[key]["var_alpha"] < payloads[min_var]["var_alpha"]:
+            # var_alpha is the alpha-quantile of the payoff distribution, so the
+            # safest option holds the highest quantile (the least-bad downside tail)
+            if min_var is None or payloads[key]["var_alpha"] > payloads[min_var]["var_alpha"]:
                 min_var = key
         return {"max_ev": max_ev, "min_var": min_var}
 
@@ -1581,7 +1583,9 @@ class Graph:
         :meth:`option_statistics`.
 
         ``verdicts`` names the winning option key per criterion: ``max_ev`` (highest
-        mean) and ``min_var`` (lowest ``var_alpha``). Ties resolve to the smallest node
+        mean) and ``min_var`` (highest ``var_alpha`` — ``var_alpha`` is the
+        alpha-quantile of the payoff distribution, so the highest quantile is the
+        least-bad downside tail). Ties resolve to the smallest node
         id, with ``(node_id, occurrence)`` parallel-option keys sorting after their
         plain id. An empty report (terminal start node) has ``None`` verdicts.
 
