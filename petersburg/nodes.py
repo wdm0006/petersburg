@@ -24,6 +24,47 @@ def is_numeric_weight(weight):
     return not hasattr(weight, "predict_proba") and isinstance(weight, Number)
 
 
+def validate_dirichlet_concentration(node_id, alpha, n_edges):
+    """
+    Validate a transition-distribution concentration vector at build time.
+
+    The length must match the node's outgoing-edge count, and every entry must be a
+    finite real number greater than zero, so a malformed spec fails where it is built
+    instead of at first sample.
+
+    :param node_id: id of the node the concentration belongs to, used in error messages
+    :param alpha: sequence of concentration parameters, one per outgoing edge
+    :param n_edges: the node's outgoing-edge count
+    :return: the concentration as a 1-D float ``numpy`` array
+    :raises ValidationError: If the length does not match ``n_edges``, or any entry is not
+        a finite positive real number
+    """
+
+    try:
+        alpha = np.asarray(alpha, dtype=float)
+    except (TypeError, ValueError):
+        raise ValidationError(
+            f"Node {node_id} has an invalid transition-distribution alpha {alpha!r}; "
+            "alpha must be a sequence of finite positive numbers"
+        ) from None
+
+    if alpha.ndim != 1 or alpha.shape[0] != n_edges:
+        raise ValidationError(
+            f"Node {node_id} has {n_edges} outgoing edge(s) but its transition-distribution "
+            f"alpha has {alpha.shape[0]} entr{'y' if alpha.shape[0] == 1 else 'ies'}; "
+            "alpha must supply one concentration per outgoing edge"
+        )
+
+    if not np.all(np.isfinite(alpha)) or np.any(alpha <= 0):
+        bad = alpha[~np.isfinite(alpha) | (alpha <= 0)]
+        raise ValidationError(
+            f"Node {node_id} has invalid transition-distribution alpha entries {bad.tolist()}; "
+            "every concentration must be finite and greater than zero"
+        )
+
+    return alpha
+
+
 def _validate_transition_weights(node_id, choices):
     """
     Check resolved transition weights before they are sampled from, and return their total.
@@ -104,6 +145,10 @@ class Node:
         self.payoff = payoff
         self.rng = rng
         self.outcomes = []
+        # Joint Dirichlet concentration over this node's outgoing edges, set by
+        # Graph.set_transition_distribution. None means the static weights in
+        # ``outcomes`` are sampled as-is.
+        self.transition_alpha = None
 
     def _rng(self):
         return self.rng if self.rng is not None else np.random
@@ -156,7 +201,34 @@ class Node:
         else:
             self.outcomes.append((Edge(self, node, cost=cost), classifier))
 
+    def set_transition_distribution(self, alpha):
+        """
+        Attach a joint Dirichlet distribution over this node's outgoing-edge weights.
+
+        Each walk step that reaches this node draws one weight vector from
+        ``Dirichlet(alpha)`` and picks among the edges by it, so the edge weights are
+        uncertain rather than fixed. ``alpha`` supplies one concentration per outgoing
+        edge; larger concentrations concentrate the draw around the normalized point
+        weights ``alpha / sum(alpha)``.
+
+        :param alpha: sequence of positive concentrations, one per outgoing edge
+        :return: this node
+        :raises ValidationError: If the length does not match the outgoing-edge count, or
+            any entry is not a finite positive real number
+        """
+
+        self.transition_alpha = validate_dirichlet_concentration(
+            self.node_id, alpha, len(self.outcomes)
+        )
+        return self
+
     def get_weights(self, feature_vector=None):
+        if self.transition_alpha is not None:
+            # One joint Dirichlet draw per node per walk step, in outcome order; the
+            # draw flows through the same validation as static weights below.
+            drawn = self._rng().dirichlet(self.transition_alpha)
+            return [(edge, float(p)) for (edge, _), p in zip(self.outcomes, drawn)]
+
         w_out = []
         for edge, w in self.outcomes:
             if is_numeric_weight(w):

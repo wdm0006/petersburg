@@ -277,6 +277,33 @@ class FrequencyEstimator(ClassifierMixin, BaseEstimator):
         except AttributeError:
             return {}
 
+    @property
+    def transitions_(self):
+        """
+        Raw integer transition-count matrix as a copy, after ``fit``.
+
+        Row/column ordering matches :attr:`transition_labels_`. A copy is returned so
+        mutating the array cannot corrupt the estimator's counts.
+
+        :return: the count matrix as a ``numpy`` integer array
+        :raises NotFittedError: If the estimator has not been fitted
+        """
+
+        _require_fitted(self)
+        return self._frequency_matrix.copy()
+
+    @property
+    def transition_labels_(self):
+        """
+        The ``(layer, value)`` category per row/column of :attr:`transitions_`.
+
+        :return: list of ``(layer_index, value)`` tuples in fitted (first-appearance) order
+        :raises NotFittedError: If the estimator has not been fitted
+        """
+
+        _require_fitted(self)
+        return list(self._categories)
+
     def fit(self, X, y):
         """
         In this case (for now) X is actually ignored.  Y is assumed to be multiple columns, ordered by layer in a tree.
@@ -446,6 +473,36 @@ class MixedModeEstimator(ClassifierMixin, BaseEstimator):
             return dict(zip(range(len(self._categories)), self._categories))
         except AttributeError:
             return {}
+
+    @property
+    def transitions_(self):
+        """
+        Raw integer transition-count matrix as a copy, after ``fit``.
+
+        Row/column ordering matches :attr:`transition_labels_`. A copy is returned so
+        mutating the array cannot corrupt the estimator's counts. Transitions modeled by
+        a classifier (``_clf_matrix`` cell not ``None``) keep their counts here, but the
+        classifier's predicted probabilities, not these counts, drive simulation for
+        them; classifier-backed transitions stay point-resolved in v1.
+
+        :return: the count matrix as a ``numpy`` integer array
+        :raises NotFittedError: If the estimator has not been fitted
+        """
+
+        _require_fitted(self)
+        return self._frequency_matrix.copy()
+
+    @property
+    def transition_labels_(self):
+        """
+        The ``(layer, value)`` category per row/column of :attr:`transitions_`.
+
+        :return: list of ``(layer_index, value)`` tuples in fitted (first-appearance) order
+        :raises NotFittedError: If the estimator has not been fitted
+        """
+
+        _require_fitted(self)
+        return list(self._categories)
 
     def _classifier_args(self):
         """
