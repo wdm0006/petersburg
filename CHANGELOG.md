@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `petersburg.mcp_server` — a FastMCP server exposing the decision-analysis API to MCP
+  clients over stdio, installed behind the new `[mcp]` extra (fastmcp; Python >= 3.10) and
+  runnable with the new `petersburg-mcp` console script. The server holds an in-memory
+  graph store (id -> Graph, single user) and its tools are thin wrappers over the public
+  API: `build_graph` (validated `Graph.from_dict`), `get_options`, `compare` (the
+  `Graph.compare` decision report, machine-readable), `simulate` (`Graph.get_outcome`),
+  `analyze_sensitivity`, `identify_critical_parameters`, and `export_mermaid`
+  (`Graph.to_mermaid`). `PetersburgError` and subclasses surface as clean tool-error
+  messages, never tracebacks; unknown graph ids are clean errors. fastmcp is also in the
+  `dev` extra so the CI test job runs the in-memory-client test suite
+  (`tests/test_mcp_server.py`, build -> get_options -> compare end to end plus error
+  mapping); the module is included in the explicit `packages = ["petersburg"]` list, so
+  pip installs it.
+
 ### Security
 
 - The `visualization` extra now requires `pillow>=13.0.0` on Python 3.11+ (fixes

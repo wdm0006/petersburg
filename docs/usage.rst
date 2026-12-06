@@ -333,3 +333,23 @@ from the ``[visualization]`` extra:
 
     print(g.to_mermaid())
     g.plot("graph.png")  # needs pip install petersburg[graphviz] + system Graphviz
+
+MCP server
+----------
+
+Petersburg ships a :mod:`petersburg.mcp_server` module that exposes the library to
+`Model Context Protocol <https://modelcontextprotocol.io>`_ clients over stdio. Install
+the ``[mcp]`` extra (Python 3.10+; fastmcp), then run the ``petersburg-mcp`` console
+script:
+
+.. code-block:: bash
+
+    pip install petersburg[mcp]
+    petersburg-mcp
+
+The server holds graphs in memory and wraps the public API in thin tools —
+``build_graph`` (:meth:`~petersburg.graph.Graph.from_dict` with build-time validation),
+``get_options``, ``compare``, ``simulate`` (:meth:`~petersburg.graph.Graph.get_outcome`),
+``analyze_sensitivity``, ``identify_critical_parameters`` and ``export_mermaid``
+(:meth:`~petersburg.graph.Graph.to_mermaid`). :class:`~petersburg.exceptions.PetersburgError`
+reaches the client as a clean tool-error message, never as a traceback.

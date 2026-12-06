@@ -42,6 +42,9 @@ dependencies = [
     "numpy>=1.20.0",
 ]
 
+[project.scripts]
+petersburg-mcp = "petersburg.mcp_server:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
@@ -50,6 +53,10 @@ dev = [
     "black>=23.0.0",
     "mypy>=1.0.0",
     "jsonschema>=4.0.0",
+    "fastmcp>=2.0; python_version >= '3.10'",
+]
+mcp = [
+    "fastmcp>=2.0; python_version >= '3.10'",
 ]
 visualization = [
     "networkx>=2.6.0",
@@ -174,4 +181,14 @@ module = [
     "matplotlib.*",
     "pygraphviz.*",
 ]
+ignore_missing_imports = true
+
+# fastmcp (and the mcp SDK it layers on) target newer Pythons than mypy's
+# python_version = "3.9" can parse; treat them as untyped instead of following in.
+[[tool.mypy.overrides]]
+module = [
+    "fastmcp.*",
+    "mcp.*",
+]
+follow_imports = "skip"
 ignore_missing_imports = true

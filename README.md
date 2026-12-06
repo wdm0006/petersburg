@@ -133,6 +133,7 @@ pip install petersburg[visualization]  # networkx + matplotlib (to_networkx, plo
 pip install petersburg[graphviz]       # pygraphviz for Graph.plot() — also needs a system Graphviz
 pip install petersburg[docs]           # sphinx toolchain for building docs/
 pip install petersburg[examples]       # pandas on top of visualization (example scripts)
+pip install petersburg[mcp]            # fastmcp for the petersburg-mcp MCP server (Python >= 3.10)
 pip install petersburg[all]            # everything above plus dev tooling
 ```
 
@@ -489,6 +490,36 @@ Each case study includes:
 - Python implementation with the petersburg framework
 - Mermaid diagrams visualizing the decision flow
 - Sensitivity analysis identifying critical parameters
+
+MCP Server
+==========
+
+Petersburg ships a [Model Context Protocol](https://modelcontextprotocol.io) server so
+MCP clients (Claude Desktop, IDE assistants, anything speaking MCP) can build and
+analyze decision graphs interactively. It is a single module, `petersburg/mcp_server.py`,
+served over stdio behind the `[mcp]` extra:
+
+```bash
+pip install petersburg[mcp]
+petersburg-mcp
+```
+
+The server holds graphs in memory (one process, one user). Its tools are thin wrappers
+over the library's public API:
+
+| Tool | Wraps | Purpose |
+|---|---|---|
+| `build_graph(graph_dict)` | `Graph.from_dict` | Build and validate a graph; returns a `graph_id` and a `to_dict()` echo |
+| `get_options(graph_id, ...)` | `Graph.get_options` | Per-option expected value and outcome-distribution statistics |
+| `compare(graph_id, ...)` | `Graph.compare` | The decision report: value, risk statistics, and verdicts per option |
+| `simulate(graph_id, iterations)` | `Graph.get_outcome` | Walk the graph and return the cumulative bank |
+| `analyze_sensitivity(graph_id, ...)` | `Graph.analyze_sensitivity` | Ranked per-parameter elasticity report |
+| `identify_critical_parameters(graph_id, ...)` | `Graph.identify_critical_parameters` | Top parameters across all types |
+| `export_mermaid(graph_id)` | `Graph.to_mermaid` | Mermaid source of the graph for rendering |
+
+Invalid graphs, bad arguments, and unknown `graph_id`s come back as clean tool-error
+messages — petersburg's `PetersburgError` never surfaces as a traceback. Pass
+`random_state` at build time (or per call) for reproducible results.
 
 Development
 ===========
