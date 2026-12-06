@@ -92,7 +92,9 @@ class TestCompareSchema(unittest.TestCase):
 class TestCompareVerdicts(unittest.TestCase):
     def test_verdicts_pick_max_ev_and_min_var(self):
         report = _exact_graph().compare()
-        self.assertEqual(report["verdicts"], {"max_ev": 2, "min_var": 3})
+        # option 2 carries var_alpha 13.0 against option 3's -2.0, so the safest
+        # verdict is the least-bad downside tail, not the lowest quantile
+        self.assertEqual(report["verdicts"], {"max_ev": 2, "min_var": 2})
 
     def test_tie_resolves_to_smallest_node_id(self):
         g = Graph().from_dict(
@@ -116,6 +118,25 @@ class TestCompareVerdicts(unittest.TestCase):
         report = g.compare()
         self.assertEqual(set(report["options"]), {2, (2, 1)})
         self.assertEqual(report["verdicts"]["max_ev"], 2)
+
+    def test_min_var_names_least_bad_downside_tail(self):
+        # regression for the 0.7.0 verdict: a certain +50 in-house option must beat
+        # a vendor option whose 5th percentile is -50. Under the 0.7.0 comparison
+        # (lowest var_alpha) this test fails by naming the vendor option.
+        g = Graph().from_dict(
+            {
+                1: {"payoff": 0, "after": []},
+                2: {"payoff": 50, "after": [{"node_id": 1}]},
+                3: {
+                    "payoff": 0,
+                    "after": [{"node_id": 1}],
+                },
+                4: {"payoff": 60, "after": [{"node_id": 3, "weight": 0.9}]},
+                5: {"payoff": -50, "after": [{"node_id": 3, "weight": 0.1}]},
+            }
+        )
+        report = g.compare(random_state=7)
+        self.assertEqual(report["verdicts"]["min_var"], 2)
 
     def test_exact_path_is_seed_independent(self):
         g = _exact_graph()
@@ -151,7 +172,7 @@ class TestCompareText(unittest.TestCase):
         self.assertIn("Payoff model", output)
         self.assertIn("fixed(10)", output)
         self.assertIn("Max expected value: option 2", output)
-        self.assertIn("Min risk at alpha 0.05: option 3", output)
+        self.assertIn("Min risk at alpha 0.05: option 2", output)
 
     def test_gaussian_payoff_not_rendered_as_bare_mean(self):
         g = Graph().from_dict(
