@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Python support is unchanged. Petersburg only saves generated figures and has no direct
   `PIL.Image.open` call; no exploit is demonstrated.
 
+### Added
+
+- `Graph.compare(option_node_ids=None, alpha=0.05, iters=10000, random_state=None,
+  format="dict")` builds a decision report comparing the start node's options on value and
+  risk. Per-option payloads reuse the `get_options(distribution=True)` schema verbatim; where
+  the graph is exact-eligible they are computed from the true outcome distribution
+  (`mode="exact"`, no random draws, `count` the distinct supported outcomes), otherwise they
+  fall back to seeded simulation over a compare-controlled random stream (`mode="simulated"`)
+  that leaves the graph's own generator untouched. `verdicts` names the best option per
+  criterion (`max_ev`, `min_var`) with deterministic smallest-node-id tiebreaks, including
+  `(node_id, occurrence)` parallel options. `format="text"` prints a zero-dependency
+  comparison table (following `print_sensitivity_report`, with type-aware payoff models via
+  the serialization `_payoff_spec`, so a Gaussian payoff node never renders as its bare mean)
+  and returns `None`; the dict format never prints. Unknown option ids raise `ValidationError`.
+
 ## [0.6.0] - 2026-11-12
 
 This release adds exact value-of-information analysis over finite scenario tables.
