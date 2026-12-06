@@ -221,15 +221,17 @@ options. Each option's payload reuses the ``get_options(distribution=True)`` sch
 where the graph is exact-eligible the statistics are computed from the true outcome
 distribution (``mode`` is ``"exact"``, no random draws), otherwise the report falls back to
 seeded simulation (``mode`` is ``"simulated"``). ``verdicts`` names the best option per
-criterion — ``max_ev`` by mean, ``min_var`` by ``var_alpha`` — with ties broken by smallest
-node id. ``format="text"`` prints a comparison table (payoff models included, so a Gaussian
+criterion — ``max_ev`` by mean, ``min_var`` by the highest ``var_alpha`` — with ties broken
+by smallest node id. ``var_alpha`` is the alpha-quantile of the payoff distribution, so the
+highest quantile is the least-bad downside tail. ``format="text"`` prints a comparison
+table (payoff models included, so a Gaussian
 payoff node never renders as its bare mean) and returns ``None``.
 
 .. code-block:: python
 
     report = g.compare()
     report["mode"]       # 'exact'
-    report["verdicts"]   # {'max_ev': 2, 'min_var': 3}
+    report["verdicts"]   # {'max_ev': 2, 'min_var': 2}
     report["options"][2]["mean"]  # 13.0
 
 Decision nodes
