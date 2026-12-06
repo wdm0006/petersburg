@@ -264,6 +264,10 @@ class Graph:
         must be resolved with :meth:`optimal_policy` and :meth:`apply_policy` before they are
         evaluated or simulated.
 
+        A node may also set ``"transition_alpha"``: a sequence of positive Dirichlet
+        concentrations, one per outgoing edge, making its transition weights posterior-sampled
+        (one joint draw per walk step). See :meth:`set_transition_distribution`.
+
         :param d:
         :raises SpecValidationError: If the specification is not a dict of node specs, references
             unknown nodes, contains a cycle, or does not have exactly one starting node
@@ -385,6 +389,12 @@ class Graph:
                     node_list[key], cost=edge.get("cost", 0), weight=edge.get("weight", 1)
                 )
 
+        # transition distributions are attached once each node's outgoing edges exist,
+        # so the alpha length is validated against the real edge count
+        for key in d:
+            if "transition_alpha" in d[key]:
+                node_list[key].set_transition_distribution(d[key]["transition_alpha"])
+
         # Keep the existing graph intact until the complete specification has been accepted.
         self.start_node = node
 
@@ -441,6 +451,10 @@ class Graph:
             node_spec = self._payoff_spec(node)
             if node.is_decision:
                 node_spec["decision"] = True
+            if node.transition_alpha is not None:
+                node_spec["transition_alpha"] = [
+                    float(concentration) for concentration in node.transition_alpha
+                ]
             node_spec["after"] = [
                 {
                     "node_id": edge.from_node.node_id,
@@ -695,6 +709,46 @@ class Graph:
 
         return self.from_dict(dict_spec)
 
+    def set_transition_distribution(self, node_id, alpha):
+        """
+        Make a node's transition weights posterior-sampled with a joint Dirichlet.
+
+        Each walk step that reaches ``node_id`` draws one weight vector from
+        ``Dirichlet(alpha)`` — one draw for the node, never an independent posterior per
+        edge — and picks among its outgoing edges by it. ``alpha`` supplies one positive
+        concentration per outgoing edge, in outcome order; larger concentrations
+        concentrate the draw around the normalized point weights ``alpha / sum(alpha)``,
+        so a large ``alpha`` reproduces the fixed-weight graph's behavior. The static
+        weights on the node's edges are kept for serialization and exact analysis but are
+        not sampled while the distribution is attached.
+
+        Sampling uses the graph's shared generator (the ``random_state`` passed to the
+        constructor), so seeded graphs stay reproducible. Nothing is cached: every walk
+        step draws fresh.
+
+        :param node_id: id of the node whose outgoing weights become Dirichlet-sampled
+        :param alpha: sequence of positive concentrations, one per outgoing edge
+        :return: this graph
+        :raises ValidationError: If the graph is unbuilt, ``node_id`` is unknown, or
+            ``alpha`` does not supply one finite positive concentration per outgoing edge
+        """
+
+        if self.start_node is None:
+            raise ValidationError(
+                "set_transition_distribution requires a built graph; call from_dict() "
+                "or from_adj_matrix() first"
+            )
+
+        for node in self._stable_node_order():
+            if node.node_id == node_id:
+                node.set_transition_distribution(alpha)
+                return self
+
+        raise ValidationError(
+            f"Node {node_id!r} is not in the graph; set_transition_distribution requires "
+            "the id of a built node"
+        )
+
     def _require_no_decisions(self, caller):
         """Reject graphs that still contain decision nodes; they must be resolved first."""
         if self.start_node is None:
@@ -860,8 +914,9 @@ class Graph:
 
         :return: float expected net payoff of one walk from the start node
         :raises ValidationError: If the graph is unbuilt, any edge carries a classifier
-            weight, a power-law node has ``alpha <= 1`` (infinite mean), transition weights
-            are invalid, or the result is not finite
+            weight, any node carries a Dirichlet transition distribution, a power-law node
+            has ``alpha <= 1`` (infinite mean), transition weights are invalid, or the
+            result is not finite
         """
 
         visit = self._exact_visitor("expected_value")
@@ -891,6 +946,11 @@ class Graph:
                         f"Node {node.node_id} has a classifier-weighted edge to node "
                         f"{edge.to_node.node_id}; {caller} requires numeric transition weights"
                     )
+            if node.transition_alpha is not None:
+                raise ValidationError(
+                    f"Node {node.node_id} has a Dirichlet transition distribution; {caller} "
+                    "requires fixed transition weights"
+                )
             value = self._mean_payoff(node)
             if choices:
                 total = _validate_transition_weights(node.node_id, choices)
@@ -976,6 +1036,11 @@ class Graph:
                         f"Node {node.node_id} has unsupported classifier or non-numeric weight; "
                         f"{name} requires numeric transition weights"
                     )
+            if node.transition_alpha is not None:
+                raise ValidationError(
+                    f"Node {node.node_id} has a Dirichlet transition distribution; {name} "
+                    "requires fixed transition weights"
+                )
             if node.outcomes and not (node is self.start_node and skip_start_total):
                 try:
                     totals[node] = _validate_transition_weights(node.node_id, node.outcomes)
@@ -1148,8 +1213,9 @@ class Graph:
         :param max_outcomes: Positive integer support cap per node (bool is excluded)
         :return: dict mapping net payoff to probability, with keys in ascending order
         :raises ValidationError: If unbuilt, the cap is invalid, any reachable node or
-            weight is unsupported, payoffs/costs/shifted outcomes are not finite real
-            numbers, transition weights are invalid, or any node exceeds the support cap
+            weight is unsupported, a node carries a Dirichlet transition distribution,
+            payoffs/costs/shifted outcomes are not finite real numbers, transition weights
+            are invalid, or any node exceeds the support cap
         """
         visit = self._exact_pmf_visitor("outcome_distribution", max_outcomes)
         return dict(sorted(visit(self.start_node).items()))
@@ -1177,8 +1243,9 @@ class Graph:
 
         :return: float variance of the net payoff of one walk from the start node
         :raises ValidationError: If the graph is unbuilt, an edge carries a classifier
-            weight, transition weights are invalid, a visited power-law node has
-            ``alpha <= 2`` (infinite variance), or a moment/result is not finite
+            weight, a node carries a Dirichlet transition distribution, transition weights
+            are invalid, a visited power-law node has ``alpha <= 2`` (infinite variance),
+            or a moment/result is not finite
         """
         if self.start_node is None:
             raise ValidationError(
@@ -1198,6 +1265,11 @@ class Graph:
                         f"Node {node.node_id} has a classifier-weighted edge to node "
                         f"{edge.to_node.node_id}; variance requires numeric transition weights"
                     )
+            if node.transition_alpha is not None:
+                raise ValidationError(
+                    f"Node {node.node_id} has a Dirichlet transition distribution; variance "
+                    "requires fixed transition weights"
+                )
             payoff_variance = self._payoff_variance(node)
             mean = self._mean_payoff(node)
             downstream_mean = downstream_second = 0.0

@@ -45,6 +45,41 @@ Distribution node types replace a fixed ``payoff`` with a sampled one, selected 
 :class:`~petersburg.nodes.UniformNode`, :class:`~petersburg.nodes.GaussianNode`,
 :class:`~petersburg.nodes.LogNormalNode`, and :class:`~petersburg.nodes.PowerLawNode`.
 
+Uncertain transition weights
+----------------------------
+
+Edge weights can be uncertain rather than fixed: :meth:`~petersburg.graph.Graph.set_transition_distribution`
+attaches a joint Dirichlet distribution over one node's outgoing-edge weights. Each walk
+step that reaches the node draws **one** weight vector from ``Dirichlet(alpha)`` — a joint
+posterior over the node's transition probabilities, never an independent posterior per
+edge — and picks among the edges by it. ``alpha`` supplies one positive concentration per
+outgoing edge, in outcome order:
+
+.. code-block:: python
+
+    g = Graph(random_state=42).from_dict({
+        1: {"payoff": 0, "after": []},
+        2: {"payoff": 100, "after": [{"node_id": 1, "cost": 0, "weight": 3}]},
+        3: {"payoff": 0, "after": [{"node_id": 1, "cost": 0, "weight": 2}]},
+    })
+    g.set_transition_distribution(1, [30.0, 20.0])  # evidence of 30 vs 20 transitions
+
+Larger concentrations concentrate the draws around the normalized point weights
+``alpha / sum(alpha)``, so a large ``alpha`` reproduces the fixed-weight graph's behavior;
+sparse counts leave the per-walk weights dispersed, widening the simulated outcome
+distribution. The spec key ``"transition_alpha"`` round-trips through
+:meth:`~petersburg.graph.Graph.from_dict` / :meth:`~petersburg.graph.Graph.to_dict` and
+:meth:`~petersburg.graph.Graph.from_json` / :meth:`~petersburg.graph.Graph.to_json`, and a
+malformed ``alpha`` (wrong length, non-finite, non-positive) raises
+:class:`~petersburg.exceptions.ValidationError` at build time, not at first sample.
+
+The exact evaluators — :meth:`~petersburg.graph.Graph.expected_value`,
+:meth:`~petersburg.graph.Graph.variance`, :meth:`~petersburg.graph.Graph.outcome_distribution`,
+and :meth:`~petersburg.graph.Graph.exact_sensitivity` — require fixed transition weights and
+raise :class:`~petersburg.exceptions.ValidationError` on a Dirichlet-weighted node, since
+their recurrences need point probabilities. Simulation, :meth:`~petersburg.graph.Graph.get_options`,
+and sensitivity analysis sample the distribution normally.
+
 Comparing initial options
 -------------------------
 
@@ -255,8 +290,9 @@ Serialization
 
 :meth:`~petersburg.graph.Graph.to_dict` produces exactly the dictionary
 :meth:`~petersburg.graph.Graph.from_dict` consumes, so graphs with numeric weights
-round-trip losslessly. Edges weighted by estimator objects (trained classifiers) are not
-serializable and raise ``ValidationError`` on serialize.
+round-trip losslessly, including a node's ``transition_alpha`` when one is attached. Edges
+weighted by estimator objects (trained classifiers) are not serializable and raise
+``ValidationError`` on serialize.
 
 .. code-block:: python
 
@@ -277,7 +313,9 @@ The draft 2020-12 `JSON Schema for version 1
 is shipped as ``petersburg/schemas/petersburg-graph-v1.schema.json`` in the package.
 It describes the explicit serializer output: ``format``, ``version``, and ``nodes``;
 each node requires ``id``, ``type``, its type-specific payoff parameters, and ``after``.
-Predecessor records require ``node_id``, ``cost``, and ``weight``; parallel edges are allowed.
+A node may also carry an optional ``transition_alpha`` (the Dirichlet concentrations
+described under `Uncertain transition weights`_). Predecessor records require ``node_id``,
+``cost``, and ``weight``; parallel edges are allowed.
 The schema checks structure only. Acyclicity, a single start, unique ids, valid references,
 finite values, and distribution constraints remain loader/node validation responsibilities.
 Always use ``from_json`` to reconstruct a validated graph after a schema check.
@@ -300,7 +338,13 @@ Prediction
 :class:`~petersburg.estimators.MixedModeEstimator` are scikit-learn style estimators that
 learn a decision graph from historical paths (``y`` has one column per decision layer) and
 predict outcomes through it. Both expose ``classes_`` and ``n_features_in_`` after ``fit``,
-``predict()`` returning one fitted terminal label per row, ``predict_proba()`` with rows
+plus ``transitions_`` — the raw integer transition-count matrix as a copy (mutating it
+cannot corrupt the estimator) — and ``transition_labels_``, the ``(layer, value)`` category
+per row/column of ``transitions_`` in fitted (first-appearance) order. In
+``MixedModeEstimator``, transitions modeled by a classifier keep their counts in
+``transitions_``, but the classifier's predicted probabilities drive simulation for them;
+classifier-backed transitions stay point-resolved. ``predict()`` returns one fitted
+terminal label per row, ``predict_proba()`` has rows
 summing to 1, and ``partial_fit()`` for incremental updates. Hyperparameters live in the
 constructor, so ``get_params()``/``set_params()``/``clone()`` and tools like
 ``GridSearchCV`` work as expected:

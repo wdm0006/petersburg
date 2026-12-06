@@ -34,6 +34,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Graph.set_transition_distribution(node_id, alpha)` makes a node's transition weights
+  posterior-sampled: each walk step that reaches the node draws one joint weight vector
+  from `Dirichlet(alpha)` (one draw per node per step, never an independent posterior per
+  edge) and picks among its outgoing edges by it. `alpha` supplies one finite positive
+  concentration per outgoing edge and is validated at build time (`ValidationError` on a
+  length mismatch or a non-finite/non-positive entry), not at first sample. Sampling runs
+  through the node's shared RNG, so seeded graphs stay reproducible, and nothing is
+  cached. The spec key `"transition_alpha"` round-trips through `from_dict`/`to_dict` and
+  `from_json`/`to_json`. The exact evaluators (`expected_value`, `variance`,
+  `outcome_distribution`, `exact_sensitivity`) require fixed transition weights and raise
+  `ValidationError` on a Dirichlet-weighted node.
+- `FrequencyEstimator.transitions_` and `MixedModeEstimator.transitions_` expose the raw
+  integer transition-count matrix after `fit` as an ndarray copy (mutating it cannot
+  corrupt the estimator), with `transition_labels_` giving the `(layer, value)` category
+  per row/column in fitted (first-appearance) order. In `MixedModeEstimator`,
+  classifier-backed transitions keep their counts there but stay point-resolved: the
+  classifier's predicted probabilities, not the counts, drive their simulation.
 - `Graph.compare(option_node_ids=None, alpha=0.05, iters=10000, random_state=None,
   format="dict")` builds a decision report comparing the start node's options on value and
   risk. Per-option payloads reuse the `get_options(distribution=True)` schema verbatim; where
