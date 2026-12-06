@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
+This release adds the `Graph.compare()` decision report, posterior-sampled uncertain
+edge weights, and an optional FastMCP server exposing the analysis API, and ships a
+Pillow security floor for the `visualization` extra.
+
 ### Added
 
 - `petersburg.mcp_server` — a FastMCP server exposing the decision-analysis API to MCP
@@ -22,18 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`tests/test_mcp_server.py`, build -> get_options -> compare end to end plus error
   mapping); the module is included in the explicit `packages = ["petersburg"]` list, so
   pip installs it.
-
-### Security
-
-- The `visualization` extra now requires `pillow>=13.0.0` on Python 3.11+ (fixes
-  GHSA-g7cr-3p24-7wf7, which affects Pillow >=9.4,<13), and `uv.lock` selects Pillow 13.0.0
-  there. Pillow 13 requires Python 3.11, so Python 3.9 and 3.10 keep installing older Pillow
-  (11.3.0 and 12.x respectively) that remains affected by that advisory; this is not remediated
-  and Python support is unchanged. Petersburg only saves generated figures and has no direct
-  `PIL.Image.open` call; no exploit is demonstrated.
-
-### Added
-
 - `Graph.set_transition_distribution(node_id, alpha)` makes a node's transition weights
   posterior-sampled: each walk step that reaches the node draws one joint weight vector
   from `Dirichlet(alpha)` (one draw per node per step, never an independent posterior per
@@ -63,6 +57,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comparison table (following `print_sensitivity_report`, with type-aware payoff models via
   the serialization `_payoff_spec`, so a Gaussian payoff node never renders as its bare mean)
   and returns `None`; the dict format never prints. Unknown option ids raise `ValidationError`.
+
+### Security
+
+- The `visualization` extra now requires `pillow>=13.0.0` on Python 3.11+ (fixes
+  GHSA-g7cr-3p24-7wf7, which affects Pillow >=9.4,<13), and `uv.lock` selects Pillow 13.0.0
+  there. Pillow 13 requires Python 3.11, so Python 3.9 and 3.10 keep installing older Pillow
+  (11.3.0 and 12.x respectively) that remains affected by that advisory; this is not remediated
+  and Python support is unchanged. Petersburg only saves generated figures and has no direct
+  `PIL.Image.open` call; no exploit is demonstrated.
 
 ## [0.6.0] - 2026-11-12
 
