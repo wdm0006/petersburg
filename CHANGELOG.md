@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-06
+
+This is a patch release fixing the `Graph.compare()` `min_var` verdict.
+
+### Fixed
+
+- `Graph.compare()`'s `min_var` verdict was backwards: it selected the option with the
+  **lowest** alpha-quantile of payoffs, rewarding the deepest loss tail while reporting
+  "Min risk". It now selects the option with the **highest** alpha-quantile of payoffs
+  (the least-bad downside tail), which is the risk-minimizing choice. This is a visible
+  behavior change for anyone consuming `min_var` from 0.7.0 reports: the verdict may
+  flip to a different option, correctly.
+
 ## [0.7.0] - 2026-12-06
 
 This release adds the `Graph.compare()` decision report, posterior-sampled uncertain
